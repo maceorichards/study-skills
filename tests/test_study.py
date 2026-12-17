@@ -751,6 +751,104 @@ class SupplementaryScope(unittest.TestCase):
         self.assertEqual([t["kind"] for t in data], ["core", "core", "core", "supplementary", "supplementary"])
 
 
+class SupplementaryStatus(unittest.TestCase):
+    """`status` counts core topics only and adds a supplementary section (#1, #4)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root = make_supp_course(self.tmp)
+
+    def status(self, *scope):
+        code, out, _ = run(self.root, "status", *scope)
+        self.assertEqual(code, 0)
+        return out.split("\n")
+
+    @staticmethod
+    def after(lines, heading, stop=("Next up for teach-me:",)):
+        i = lines.index(heading)
+        res = []
+        for line in lines[i + 1:]:
+            if line == "" or line in stop:
+                break
+            res.append(line)
+        return res
+
+    def test_header_counts_core_plus_supplementary(self):
+        self.assertEqual(self.status()[0], "BIO101: 3 topic(s) in scope + 2 supplementary · last quiz never")
+
+    def test_unit_tables_core_only(self):
+        lines = self.status()
+        self.assertTrue(any("week01 (2 topics)" in l for l in lines))
+        self.assertTrue(any("week02 (1 topic)" in l for l in lines))
+        self.assertFalse(any(l.startswith("deep-dives (") for l in lines))
+        self.assertIn("Supplementary (2 topic(s), optional)", lines)
+        sec = lines.index("Supplementary (2 topic(s), optional)")
+        for i, l in enumerate(lines):
+            if "week02-allosteric-deep-dive" in l:
+                self.assertGreater(i, sec)
+
+    def test_tiers_line_core_only(self):
+        self.assertIn("Tiers: new 3 · T1 0 · T2 0 · T3 0 · mastered 0   Taught 0/3   Weak concepts 0", self.status())
+
+    def test_supplementary_section_layout(self):
+        lines = self.status()
+        self.assertIn("Supplementary (2 topic(s), optional)", lines)
+        i = lines.index("Supplementary (2 topic(s), optional)")
+        self.assertEqual(lines[i - 1], "")
+        self.assertTrue(lines[i - 2].startswith("Tiers: "))
+        self.assertTrue(lines[i + 1].startswith("  ID"))
+        self.assertTrue(lines[i + 2].startswith("  week02-allosteric-deep-dive"))
+        self.assertTrue(lines[i + 3].startswith("  deep-dives-climbing-fiber-timing"))
+        self.assertEqual(lines[i + 4], "Supplementary: taught 0/2 · quizzed 0/2")
+        self.assertEqual(lines[i + 5], "")
+        self.assertEqual(lines[i + 6], "Next up for quiz-me:")
+
+    def test_next_up_core_only(self):
+        lines = self.status()
+        self.assertEqual(self.after(lines, "Next up for quiz-me:"), [
+            "  week01-ph — new, not taught yet",
+            "  week01-water — new, not taught yet",
+            "  week02-enzyme-kinetics — new, not taught yet"])
+        self.assertEqual(self.after(lines, "Next up for teach-me:"), [
+            "  week01-ph — pH and buffers",
+            "  week01-water — Properties of water",
+            "  week02-enzyme-kinetics — Michaelis-Menten kinetics"])
+
+    def test_after_core_taught(self):
+        for tid in ("week01-ph", "week01-water", "week02-enzyme-kinetics", "deep-dives-climbing-fiber-timing"):
+            run(self.root, "mark-taught", "--topic", tid)
+        run(self.root, "record", "--topic", "deep-dives-climbing-fiber-timing", "--tier", "1",
+            "--result", "incorrect", "--concept", "Climbing fiber input arrives with the same fixed delay")
+        lines = self.status()
+        tiers = next(l for l in lines if l.startswith("Tiers: "))
+        self.assertIn("Taught 3/3", tiers)
+        self.assertIn("Supplementary: taught 1/2 · quizzed 1/2", lines)
+        self.assertFalse(any("deep-dives-climbing-fiber-timing" in l
+                             for l in self.after(lines, "Next up for quiz-me:")))
+        self.assertEqual(self.after(lines, "Next up for teach-me:"),
+                         ["  week02-allosteric-deep-dive — Allosteric regulation deep-dive (optional)"])
+
+    def test_mixed_scope_hides_dropped(self):
+        lines = self.status("lectures/week02")
+        self.assertEqual(lines[0], "note: 'lectures/week02' also matches 1 supplementary topic(s): "
+                                   "week02-allosteric-deep-dive; name them to include")
+        self.assertEqual(lines[1], "BIO101: 1 topic(s) in scope · last quiz never")
+        self.assertFalse(any(l.startswith("Supplementary") for l in lines))
+        self.assertEqual([l for l in lines if "week02-allosteric-deep-dive" in l], [lines[0]])
+
+    def test_named_supplementary_scope(self):
+        lines = self.status("deep-dives")
+        self.assertEqual(lines[0], "BIO101: 0 topic(s) in scope + 1 supplementary · last quiz never")
+        self.assertIn("Tiers: new 0 · T1 0 · T2 0 · T3 0 · mastered 0   Taught 0/0   Weak concepts 0", lines)
+        self.assertIn("Supplementary (1 topic(s), optional)", lines)
+        self.assertIn("Supplementary: taught 0/1 · quizzed 0/1", lines)
+        self.assertEqual(self.after(lines, "Next up for quiz-me:"),
+                         ["  deep-dives-climbing-fiber-timing — new, not taught yet"])
+        self.assertEqual(self.after(lines, "Next up for teach-me:"),
+                         ["  deep-dives-climbing-fiber-timing — Climbing fiber timing (optional)"])
+
+
 @unittest.skipUnless(os.environ.get("STUDY_TEST_PDF"), "set STUDY_TEST_PDF to a PDF path to test PDF extraction")
 class Pdf(unittest.TestCase):
     def test_pdf_pages(self):
