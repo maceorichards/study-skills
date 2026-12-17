@@ -359,6 +359,46 @@ class CourseFiles(unittest.TestCase):
         self.assertEqual(rows["lectures"]["readable"], {".md": 2, ".pptx": 1})
         self.assertEqual(rows["lectures"]["other"], 1)
 
+    # Topic `Kind:` line (#1, #2): parse + validate.
+    def _topics_with_kind(self, kind_line, after="Sources: lectures/week01/notes.md §2\n"):
+        self.assertEqual(TOPICS.count(after), 1)
+        return TOPICS.replace(after, after + kind_line + "\n")
+
+    def test_topic_kind_defaults_to_core(self):
+        topics, _ = study.parse_topics(TOPICS)
+        self.assertEqual([t.kind for t in topics], ["core"] * 3)
+        self.assertEqual([t.kind_raw for t in topics], [None] * 3)
+
+    def test_kind_line_sets_supplementary(self):
+        topics, _ = study.parse_topics(self._topics_with_kind("Kind: supplementary"))
+        self.assertEqual([t.kind for t in topics], ["core", "supplementary", "core"])
+
+    def test_kind_value_case_and_spaces(self):
+        topics, _ = study.parse_topics(self._topics_with_kind("Kind:   Supplementary  "))
+        water = topics[1]
+        self.assertEqual((water.kind, water.kind_raw), ("supplementary", "Supplementary"))
+
+    def test_unknown_kind_parses_as_core(self):
+        topics, _ = study.parse_topics(self._topics_with_kind("Kind: optional"))
+        water = topics[1]
+        self.assertEqual((water.kind, water.kind_raw), ("core", "optional"))
+
+    def test_kind_line_ends_concepts(self):
+        concept = "- Hydrogen bonding gives water a high heat capacity\n"
+        self.assertEqual(TOPICS.count(concept), 1)
+        text = TOPICS.replace(concept, concept + "Kind: supplementary\n- stray bullet\n")
+        water = study.parse_topics(text)[0][1]
+        self.assertEqual(water.kind, "supplementary")
+        self.assertEqual(water.concepts, ["Hydrogen bonding gives water a high heat capacity"])
+
+    def test_validate_reports_unknown_topic_kind(self):
+        (self.root / "study/topics.md").write_text(self._topics_with_kind("Kind: optional"), encoding="utf-8")
+        run(self.root, "manifest", "--write")
+        run(self.root, "init-progress")
+        code, out, _ = run(self.root, "validate")
+        self.assertEqual(code, 1)
+        self.assertIn("problem: week01-water: unknown Kind 'optional' (use core or supplementary)", out)
+
 
 # Characterization tests (#2): the expected strings were captured from the helper before the
 # supplementary kind (#1) existed, so they pin the text output of a course without Kind data.
