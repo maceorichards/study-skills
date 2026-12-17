@@ -708,31 +708,42 @@ def diff_manifest(course: Course) -> dict[str, list[str]]:
 
 # ---------------------------------------------------------------- status
 
-def status_text(course: Course, topics: list[Topic], today: dt.date | None = None) -> str:
+def status_text(course: Course, topics: list[Topic], today: dt.date | None = None,
+                supplementary: list[Topic] | None = None) -> str:
+    """Dashboard. `topics` is the selected scope; core ones get the unit tables and
+    counts, `supplementary` (covered supplementary topics, #1/#4) get their own section."""
     recs = course.progress["topics"]
+    supp = supplementary or []
+    selected = topics
+    topics = [t for t in selected if t.kind != "supplementary"]
     out = []
     lqs = [r["last_quizzed"] for r in recs.values() if r.get("last_quizzed")]
-    out.append(f"{course.root.resolve().name}: {len(topics)} topic(s) in scope · last quiz {max(lqs)[:10] if lqs else 'never'}")
-    idw = max([len(t.id) for t in topics] + [2])
+    extra = f" + {len(supp)} supplementary" if supp else ""
+    out.append(f"{course.root.resolve().name}: {len(topics)} topic(s) in scope{extra} · last quiz {max(lqs)[:10] if lqs else 'never'}")
+    idw = max([len(t.id) for t in topics + supp] + [2])
+    header = f"  {'ID':<{idw}}  Tier  Pts  Taught      Quizzed     Recent  Weak concepts"
+
+    def row(t: Topic) -> str:
+        r = recs.get(t.id) or fresh_record()
+        quizzed = bool(r["last_quizzed"])
+        tier = tier_label(r["tier"]) if quizzed or r["tier"] != 1 else "new"
+        pts = str(r["points"]) if quizzed else "—"
+        sym = {"correct": "✓", "partial": "~", "incorrect": "✗"}
+        recent = "".join(sym[a["result"]] + ("*" if a.get("forced") else "") for a in r["attempts"][-4:]) or "—"
+        weak = ", ".join(w["concept"] for w in r["weak_concepts"]) or "—"
+        if len(weak) > 50:
+            weak = weak[:49] + "…"
+        return (f"  {t.id:<{idw}}  {tier:<4}  {pts:<3}  {(r['taught'] or '—')[:10]:<10}  "
+                f"{(r['last_quizzed'] or '—')[:10]:<10}  {recent:<6}  {weak}")
+
     units: dict[str, list[Topic]] = {}
     for t in topics:
         units.setdefault(t.unit, []).append(t)
     for unit, ts in units.items():
         out.append("")
         out.append(f"{unit} ({len(ts)} topic{'s' if len(ts) != 1 else ''})")
-        out.append(f"  {'ID':<{idw}}  Tier  Pts  Taught      Quizzed     Recent  Weak concepts")
-        for t in ts:
-            r = recs.get(t.id) or fresh_record()
-            quizzed = bool(r["last_quizzed"])
-            tier = tier_label(r["tier"]) if quizzed or r["tier"] != 1 else "new"
-            pts = str(r["points"]) if quizzed else "—"
-            sym = {"correct": "✓", "partial": "~", "incorrect": "✗"}
-            recent = "".join(sym[a["result"]] + ("*" if a.get("forced") else "") for a in r["attempts"][-4:]) or "—"
-            weak = ", ".join(w["concept"] for w in r["weak_concepts"]) or "—"
-            if len(weak) > 50:
-                weak = weak[:49] + "…"
-            out.append(f"  {t.id:<{idw}}  {tier:<4}  {pts:<3}  {(r['taught'] or '—')[:10]:<10}  "
-                       f"{(r['last_quizzed'] or '—')[:10]:<10}  {recent:<6}  {weak}")
+        out.append(header)
+        out += [row(t) for t in ts]
     counts = {"new": 0, "T1": 0, "T2": 0, "T3": 0, "M": 0}
     taught = weak_total = 0
     for t in topics:
@@ -743,14 +754,27 @@ def status_text(course: Course, topics: list[Topic], today: dt.date | None = Non
     out.append("")
     out.append(f"Tiers: new {counts['new']} · T1 {counts['T1']} · T2 {counts['T2']} · T3 {counts['T3']} · "
                f"mastered {counts['M']}   Taught {taught}/{len(topics)}   Weak concepts {weak_total}")
+    if supp:
+        out.append("")
+        out.append(f"Supplementary ({len(supp)} topic(s), optional)")
+        out.append(header)
+        out += [row(t) for t in supp]
+        st = sum(bool((recs.get(t.id) or {}).get("taught")) for t in supp)
+        sq = sum(bool((recs.get(t.id) or {}).get("last_quizzed")) for t in supp)
+        out.append(f"Supplementary: taught {st}/{len(supp)} · quizzed {sq}/{len(supp)}")
     out.append("")
     out.append("Next up for quiz-me:")
-    ranked = rank(course, topics, today=today)[:4]
+    ranked = rank(course, selected, today=today)[:4]
     out += [f"  {t.id} — {why}" for t, _, why in ranked] or ["  nothing due (everything in scope is mastered and fresh)"]
     untaught = [t for t in topics if not (recs.get(t.id) or {}).get("taught")][:3]
     if untaught:
         out.append("Next up for teach-me:")
         out += [f"  {t.id} — {t.title}" for t in untaught]
+    else:
+        untaught_supp = [t for t in supp if not (recs.get(t.id) or {}).get("taught")][:3]
+        if untaught_supp:
+            out.append("Next up for teach-me:")
+            out += [f"  {t.id} — {t.title} (optional)" for t in untaught_supp]
     try:
         d = diff_manifest(course)
     except StudyError:
@@ -973,7 +997,7 @@ def main(argv: list[str] | None = None) -> int:
             topics, notes = resolve_scope(course, args.scope)
             for n in notes:
                 print(f"note: {n}")
-            print(status_text(course, topics))
+            print(status_text(course, topics, supplementary=covered_supplementary(course, args.scope)))
         elif args.cmd == "validate":
             problems = validate(Course(root))
             for pr in problems:
