@@ -589,7 +589,8 @@ class BackwardCompat(unittest.TestCase):
         (self.fresh / "study/topics.md").write_text(
             TOPICS.replace(after, after + "Kind: supplementary\n"), encoding="utf-8")
         run(self.fresh, "manifest", "--write")
-        code, out, _ = run(self.fresh, "topics", "--json")
+        code, out, _ = run(self.fresh, "topics", "--json",
+                        "week01-ph", "week01-water", "week02-enzyme-kinetics")
         self.assertEqual(code, 0)
         kinds = {e["id"]: e.get("kind") for e in json.loads(out)}
         self.assertEqual(kinds, {"week01-ph": "core", "week01-water": "supplementary",
