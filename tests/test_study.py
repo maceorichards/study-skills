@@ -524,6 +524,43 @@ class BackwardCompat(unittest.TestCase):
         code, out, _ = run(self.fresh, "validate")
         self.assertEqual((code, out), (0, "ok\n"))
 
+    # `kind` in JSON outputs (#1, #2).
+    def test_topics_json_ids_order_and_kind(self):
+        code, out, _ = run(self.fresh, "topics", "--json")
+        entries = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["id"] for e in entries], ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+        self.assertEqual([e.get("kind") for e in entries], ["core"] * 3)
+
+    def test_topics_untaught_json_ids_match_text_order_and_kind(self):
+        _, text, _ = run(self.seeded, "topics", "--untaught")
+        text_ids = [line.split(" ")[0] for line in text.splitlines()]
+        code, out, _ = run(self.seeded, "topics", "--untaught", "--json")
+        entries = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["id"] for e in entries], text_ids)
+        self.assertEqual([e.get("kind") for e in entries], ["core"] * len(text_ids))
+
+    def test_priority_json_ids_order_and_kind(self):
+        code, out, _ = run(self.seeded, "priority", "--json")
+        entries = json.loads(out)
+        self.assertEqual(code, 0)
+        self.assertEqual([e["id"] for e in entries], ["week02-enzyme-kinetics", "week01-water", "week01-ph"])
+        self.assertEqual([e["bucket"] for e in entries], [1, 2, 3])
+        self.assertEqual([e.get("kind") for e in entries], ["core"] * 3)
+
+    def test_json_kind_for_supplementary_topic(self):
+        after = "Sources: lectures/week01/notes.md §2\n"
+        self.assertEqual(TOPICS.count(after), 1)
+        (self.fresh / "study/topics.md").write_text(
+            TOPICS.replace(after, after + "Kind: supplementary\n"), encoding="utf-8")
+        run(self.fresh, "manifest", "--write")
+        code, out, _ = run(self.fresh, "topics", "--json")
+        self.assertEqual(code, 0)
+        kinds = {e["id"]: e.get("kind") for e in json.loads(out)}
+        self.assertEqual(kinds, {"week01-ph": "core", "week01-water": "supplementary",
+                                 "week02-enzyme-kinetics": "core"})
+
 
 @unittest.skipUnless(os.environ.get("STUDY_TEST_PDF"), "set STUDY_TEST_PDF to a PDF path to test PDF extraction")
 class Pdf(unittest.TestCase):
