@@ -40,6 +40,7 @@ STUDY_DIR = "study"
 READABLE = {".md", ".txt", ".tex", ".py", ".m", ".r", ".jl", ".ipynb", ".pdf", ".docx", ".pptx"}
 SKIP_DIRS = {"build", "node_modules", "__pycache__", "venv", "env", "site-packages",
              "figures", "scans", "img", "images"}
+KINDS = ("core", "supplementary")
 TIER_NAMES = {"1": 1, "2": 2, "3": 3, "easy": 1, "medium": 2, "hard": 3}
 RESULTS = ("correct", "partial", "incorrect")
 MAX_ATTEMPTS = 20
@@ -281,6 +282,8 @@ class Topic:
         self.order = order
         self.sources: list[tuple[str, str]] = []
         self.concepts: list[str] = []
+        self.kind = "core"
+        self.kind_raw: str | None = None
 
     def text(self) -> str:
         return " ".join([self.id, self.title, *self.concepts]).lower()
@@ -364,6 +367,13 @@ def parse_topics(text: str) -> tuple[list[Topic], dict[str, tuple[str, str]]]:
         m = re.match(r"^Sources:\s*(.*)$", line)
         if m:
             topics[-1].sources = parse_sources(m.group(1))
+            in_concepts = False
+            continue
+        m = re.match(r"^Kind:\s*(.*?)\s*$", line)
+        if m:
+            topics[-1].kind_raw = m.group(1)
+            low = m.group(1).lower()
+            topics[-1].kind = low if low in KINDS else "core"
             in_concepts = False
             continue
         if re.match(r"^Concepts:\s*$", line):
@@ -746,6 +756,8 @@ def validate(course: Course) -> list[str]:
         for s, _ in t.sources:
             if not (course.root / s).exists():
                 problems.append(f"{t.id}: source file not found: {s}")
+        if t.kind_raw is not None and t.kind_raw.lower() not in KINDS:
+            problems.append(f"{t.id}: unknown Kind {t.kind_raw!r} (use core or supplementary)")
     if not course.topics:
         problems.append("study/topics.md has no topics")
     missing = [t.id for t in course.topics if t.id not in course.progress["topics"]]
