@@ -396,7 +396,10 @@ def parse_config(text: str) -> list[dict]:
             continue
         units = [] if len(row) < 3 or row[2] in ("", "—", "-") else [u.strip() for u in row[2].split(",") if u.strip()]
         folder = re.sub(r"\s+\([^)]*\)\s*$", "", row[0]).strip().strip("`")  # drop notes like "(this file only)"
-        folders.append({"folder": norm_path(folder), "role": row[1].strip().lower(), "units": units})
+        kind = row[3].strip().lower() if len(row) > 3 else ""
+        if kind in ("", "—", "-"):
+            kind = "core"
+        folders.append({"folder": norm_path(folder), "role": row[1].strip().lower(), "units": units, "kind": kind})
     return folders
 
 
@@ -766,6 +769,10 @@ def validate(course: Course) -> list[str]:
     for f in course.folders:
         if f["role"] not in ("material", "style-reference", "both"):
             problems.append(f"config: folder {f['folder']} has unknown role {f['role']!r}")
+        if f["kind"] not in KINDS:
+            problems.append(f"config: folder {f['folder']} has unknown kind {f['kind']!r}")
+        if f["role"] == "style-reference" and f["kind"] == "supplementary":
+            problems.append(f"config: folder {f['folder']} is a style-reference and can't be supplementary")
         if not (course.root / f["folder"]).exists():
             problems.append(f"config: folder {f['folder']} not found")
     return problems
