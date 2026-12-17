@@ -587,6 +587,10 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
     return [t for t in course.topics if t.id in chosen], notes
 
 
+def covered_supplementary(course: Course, tokens: list[str]) -> list[Topic]:
+    raise NotImplementedError
+
+
 def bucket(rec: dict, all_mastered: bool = False, today: dt.date | None = None) -> tuple[int | None, str]:
     atts = rec["attempts"]
     misses = [a for a in atts[-2:] if a["result"] == "incorrect"]

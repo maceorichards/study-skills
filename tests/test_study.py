@@ -81,6 +81,40 @@ def make_course(tmp: Path) -> Path:
     (root / "study/topics.md").write_text(TOPICS, encoding="utf-8")
     return root
 
+SUPP_CONFIG = CONFIG.replace("| Folder | Role | Units |\n|---|---|---|\n", "| Folder | Role | Units | Kind |\n|---|---|---|---|\n")
+SUPP_CONFIG = SUPP_CONFIG.replace("| lectures | material | week01, week02 |", "| lectures | material | week01, week02 | — |")
+SUPP_CONFIG = SUPP_CONFIG.replace("| psets | both | psets |", "| psets | both | psets | — |")
+SUPP_CONFIG = SUPP_CONFIG.replace("| exams/practice.md (this file only) | style-reference | — |",
+                                  "| exams/practice.md (this file only) | style-reference | — | — |\n"
+                                  "| deep-dives | material | deep-dives | supplementary |")
+
+SUPP_TOPICS = TOPICS + """
+### week02-allosteric-deep-dive — Allosteric regulation deep-dive
+Sources: `lectures/week02/notes.md` §3
+Kind: supplementary
+Concepts:
+- Allosteric inhibitors lower Vmax instead of raising apparent Km
+
+## Unit: deep-dives (deep-dives/)
+
+### deep-dives-climbing-fiber-timing — Climbing fiber timing
+Sources: `deep-dives/cerebellum.md` §1
+Kind: supplementary
+Concepts:
+- Climbing fiber input arrives with the same fixed delay
+"""
+
+
+def make_supp_course(tmp: Path) -> Path:
+    root = make_course(tmp)
+    (root / "deep-dives").mkdir()
+    (root / "deep-dives/cerebellum.md").write_text("# Cerebellum\n", encoding="utf-8")
+    (root / "study/config.md").write_text(SUPP_CONFIG, encoding="utf-8")
+    (root / "study/topics.md").write_text(SUPP_TOPICS, encoding="utf-8")
+    run(root, "manifest", "--write")
+    run(root, "init-progress")
+    return root
+
 
 def run(root: Path, *args: str) -> tuple[int, str, str]:
     out, err = io.StringIO(), io.StringIO()
@@ -560,6 +594,111 @@ class BackwardCompat(unittest.TestCase):
         kinds = {e["id"]: e.get("kind") for e in json.loads(out)}
         self.assertEqual(kinds, {"week01-ph": "core", "week01-water": "supplementary",
                                  "week02-enzyme-kinetics": "core"})
+
+
+class SupplementaryScope(unittest.TestCase):
+    """Scope rule for supplementary topics (#1, #3)."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.root = make_supp_course(self.tmp)
+
+    def ids(self, toks):
+        return [t.id for t in study.resolve_scope(study.Course(self.root), toks)[0]]
+
+    def notes(self, toks):
+        return study.resolve_scope(study.Course(self.root), toks)[1]
+
+    def prio_ids(self, *args):
+        code, out, _ = run(self.root, "priority", "--json", *args)
+        self.assertEqual(code, 0)
+        return [e["id"] for e in json.loads(out)]
+
+    def test_empty_scope_is_core_only(self):
+        self.assertEqual(self.ids([]), ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+        self.assertEqual(self.notes([]), [])
+
+    def test_id_names_supplementary(self):
+        self.assertEqual(self.ids(["week02-allosteric-deep-dive"]), ["week02-allosteric-deep-dive"])
+        self.assertEqual(self.notes(["week02-allosteric-deep-dive"]), [])
+
+    def test_supplementary_only_path(self):
+        self.assertEqual(self.ids(["deep-dives"]), ["deep-dives-climbing-fiber-timing"])
+        self.assertFalse(any("also matches" in n for n in self.notes(["deep-dives"])))
+
+    def test_supplementary_only_name(self):
+        self.assertEqual(self.ids(["climbing fiber"]), ["deep-dives-climbing-fiber-timing"])
+
+    def test_mixed_path_keeps_core_with_note(self):
+        self.assertEqual(self.ids(["lectures/week02"]), ["week02-enzyme-kinetics"])
+        self.assertIn("'lectures/week02' also matches 1 supplementary topic(s): "
+                      "week02-allosteric-deep-dive; name them to include", self.notes(["lectures/week02"]))
+
+    def test_mixed_name_keeps_core_with_note(self):
+        self.assertEqual(self.ids(["vmax"]), ["week02-enzyme-kinetics"])
+        self.assertIn("'vmax' also matches 1 supplementary topic(s): "
+                      "week02-allosteric-deep-dive; name them to include", self.notes(["vmax"]))
+
+    def test_matched_note_counts_kept_topics(self):
+        self.assertEqual(self.notes(["the"]), [
+            "'the' matched 2 topics: week01-ph, week02-enzyme-kinetics",
+            "'the' also matches 1 supplementary topic(s): deep-dives-climbing-fiber-timing; name them to include"])
+
+    def test_root_path_is_mixed(self):
+        self.assertEqual(self.ids(["."]), ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+        self.assertIn("'.' also matches 2 supplementary topic(s): "
+                      "week02-allosteric-deep-dive, deep-dives-climbing-fiber-timing; name them to include",
+                      self.notes(["."]))
+
+    def test_union_with_id(self):
+        self.assertEqual(self.ids(["lectures/week02", "week02-allosteric-deep-dive"]),
+                         ["week02-enzyme-kinetics", "week02-allosteric-deep-dive"])
+
+    def test_covered_supplementary(self):
+        course = study.Course(self.root)
+        cov = lambda toks: [t.id for t in study.covered_supplementary(course, toks)]
+        self.assertEqual(cov([]), ["week02-allosteric-deep-dive", "deep-dives-climbing-fiber-timing"])
+        self.assertEqual(cov(["lectures/week02"]), [])
+        self.assertEqual(cov(["deep-dives"]), ["deep-dives-climbing-fiber-timing"])
+
+    def test_topics_cli_empty_scope(self):
+        code, out, _ = run(self.root, "topics")
+        lines = out.splitlines()
+        self.assertEqual(len(lines), 3)
+        for line, tid in zip(lines, ["week01-ph", "week01-water", "week02-enzyme-kinetics"]):
+            self.assertTrue(line.startswith(tid + " — "), line)
+        self.assertFalse(any(l.startswith("note:") for l in lines))
+
+    def test_topics_cli_prints_mixed_note(self):
+        code, out, _ = run(self.root, "topics", "lectures/week02")
+        lines = out.splitlines()
+        self.assertEqual(lines[0], "note: 'lectures/week02' also matches 1 supplementary topic(s): "
+                                   "week02-allosteric-deep-dive; name them to include")
+        self.assertFalse(any("week02-allosteric-deep-dive —" in l for l in lines))
+
+    def test_priority_json_empty_scope_core_only(self):
+        self.assertEqual(self.prio_ids(), ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+
+    def test_priority_json_named_supplementary(self):
+        code, out, _ = run(self.root, "priority", "--json", "deep-dives")
+        data = json.loads(out)
+        self.assertEqual([e["id"] for e in data], ["deep-dives-climbing-fiber-timing"])
+        self.assertEqual(data[0]["kind"], "supplementary")
+
+    def test_taught_supplementary_still_excluded(self):
+        tid = "deep-dives-climbing-fiber-timing"
+        run(self.root, "mark-taught", "--topic", tid)
+        run(self.root, "record", "--topic", tid, "--tier", "1", "--result", "incorrect",
+            "--concept", "Climbing fiber input arrives with the same fixed delay")
+        self.assertEqual(self.prio_ids(), ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+
+    def test_all_mastered_follows_rule(self):
+        ids = self.prio_ids("--all-mastered")
+        self.assertNotIn("week02-allosteric-deep-dive", ids)
+        self.assertNotIn("deep-dives-climbing-fiber-timing", ids)
+        self.assertEqual(self.prio_ids("--all-mastered", "week02-allosteric-deep-dive"),
+                         ["week02-allosteric-deep-dive"])
 
 
 @unittest.skipUnless(os.environ.get("STUDY_TEST_PDF"), "set STUDY_TEST_PDF to a PDF path to test PDF extraction")
