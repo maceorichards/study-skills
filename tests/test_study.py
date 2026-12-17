@@ -232,7 +232,8 @@ class CourseFiles(unittest.TestCase):
 
     def test_parse_config_strips_notes(self):
         folders = study.parse_config(CONFIG)
-        self.assertEqual(folders[2], {"folder": "exams/practice.md", "role": "style-reference", "units": []})
+        self.assertEqual(folders[2], {"folder": "exams/practice.md", "role": "style-reference",
+                                      "units": [], "kind": "core"})
         self.assertEqual(folders[0]["units"], ["week01", "week02"])
 
     def test_scan_exclusions(self):
@@ -398,6 +399,41 @@ class CourseFiles(unittest.TestCase):
         code, out, _ = run(self.root, "validate")
         self.assertEqual(code, 1)
         self.assertIn("problem: week01-water: unknown Kind 'optional' (use core or supplementary)", out)
+
+    # Config `Kind` column (#1, #2): parse + validate.
+    def test_config_kind_missing_or_empty_is_core(self):
+        text = ("## Content folders\n"
+                "| Folder | Role | Units | Kind |\n|---|---|---|---|\n"
+                "| a | material | u1 |  |\n"
+                "| b | material | u2 | — |\n"
+                "| c | material | u3 | - |\n")
+        self.assertEqual([f["kind"] for f in study.parse_config(text)], ["core"] * 3)
+        self.assertEqual([f["kind"] for f in study.parse_config(CONFIG)], ["core"] * 3)
+
+    def test_config_kind_supplementary(self):
+        text = ("## Content folders\n"
+                "| Folder | Role | Units | Kind |\n|---|---|---|---|\n"
+                "| deep-dives | material | deep-dives | Supplementary |\n")
+        folder = study.parse_config(text)[0]
+        self.assertEqual((folder["kind"], folder["units"], folder["role"]),
+                         ("supplementary", ["deep-dives"], "material"))
+
+    def test_validate_reports_folder_kind_problems(self):
+        config = CONFIG.replace("| Folder | Role | Units |\n|---|---|---|",
+                                "| Folder | Role | Units | Kind |\n|---|---|---|---|")
+        config = config.replace("| lectures | material | week01, week02 |",
+                                "| lectures | material | week01, week02 | optional |")
+        config = config.replace("| psets | both | psets |", "| psets | both | psets | |")
+        config = config.replace("| exams/practice.md (this file only) | style-reference | — |",
+                                "| exams/practice.md (this file only) | style-reference | — | supplementary |")
+        (self.root / "study/config.md").write_text(config, encoding="utf-8")
+        run(self.root, "manifest", "--write")
+        run(self.root, "init-progress")
+        code, out, _ = run(self.root, "validate")
+        self.assertEqual(code, 1)
+        self.assertIn("problem: config: folder lectures has unknown kind 'optional'", out)
+        self.assertIn("problem: config: folder exams/practice.md is a style-reference "
+                      "and can't be supplementary", out)
 
 
 # Characterization tests (#2): the expected strings were captured from the helper before the
