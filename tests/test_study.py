@@ -360,6 +360,95 @@ class CourseFiles(unittest.TestCase):
         self.assertEqual(rows["lectures"]["other"], 1)
 
 
+# Characterization tests (#2): the expected strings were captured from the helper before the
+# supplementary kind (#1) existed, so they pin the text output of a course without Kind data.
+GOLDEN_FRESH = {
+    'status': 'BIO101: 3 topic(s) in scope · last quiz never\n\nweek01 (2 topics)\n  ID                      Tier  Pts  Taught      Quizzed     Recent  Weak concepts\n  week01-ph               new   —    —           —           —       —\n  week01-water            new   —    —           —           —       —\n\nweek02 (1 topic)\n  ID                      Tier  Pts  Taught      Quizzed     Recent  Weak concepts\n  week02-enzyme-kinetics  new   —    —           —           —       —\n\nTiers: new 3 · T1 0 · T2 0 · T3 0 · mastered 0   Taught 0/3   Weak concepts 0\n\nNext up for quiz-me:\n  week01-ph — new, not taught yet\n  week01-water — new, not taught yet\n  week02-enzyme-kinetics — new, not taught yet\nNext up for teach-me:\n  week01-ph — pH and buffers\n  week01-water — Properties of water\n  week02-enzyme-kinetics — Michaelis-Menten kinetics\n',
+    'topics --untaught': 'week01-ph — pH and buffers [week01] T1, untaught · lectures/week01/notes.md §1; lectures/week01/slides deck.pptx slide 2\nweek01-water — Properties of water [week01] T1, untaught · lectures/week01/notes.md §2\nweek02-enzyme-kinetics — Michaelis-Menten kinetics [week02] T1, untaught · lectures/week02/notes.md p.1 (intro); psets/pset1.tex Problem 2\n',
+    'priority': '1. week01-ph [new] new, not taught yet\n2. week01-water [new] new, not taught yet\n3. week02-enzyme-kinetics [new] new, not taught yet\n',
+}
+
+GOLDEN_SEEDED = {
+    'status': 'BIO101: 3 topic(s) in scope · last quiz 2026-10-21\n\nweek01 (2 topics)\n  ID                      Tier  Pts  Taught      Quizzed     Recent  Weak concepts\n  week01-ph               T2    1    2026-10-18  2026-10-20  ✓       —\n  week01-water            new   —    2026-10-18  —           —       Hydrogen bonding gives water a high heat capacity\n\nweek02 (1 topic)\n  ID                      Tier  Pts  Taught      Quizzed     Recent  Weak concepts\n  week02-enzyme-kinetics  T1    0    —           2026-10-21  ✗       Km is the substrate concentration at half Vmax\n\nTiers: new 1 · T1 1 · T2 1 · T3 0 · mastered 0   Taught 2/3   Weak concepts 2\n\nNext up for quiz-me:\n  week02-enzyme-kinetics — T1, missed 1 of last 1\n  week01-water — T1, weak from teaching: Hydrogen bonding gives water a high heat capacity\n  week01-ph — T2, 1 of 3 points, last quizzed 2026-10-20\nNext up for teach-me:\n  week02-enzyme-kinetics — Michaelis-Menten kinetics\n',
+    'topics --untaught': 'week02-enzyme-kinetics — Michaelis-Menten kinetics [week02] T1, untaught · lectures/week02/notes.md p.1 (intro); psets/pset1.tex Problem 2\n',
+    'priority': '1. week02-enzyme-kinetics [struggling] T1, missed 1 of last 1\n2. week01-water [flagged in teaching] T1, weak from teaching: Hydrogen bonding gives water a high heat capacity\n3. week01-ph [in progress] T2, 1 of 3 points, last quizzed 2026-10-20\n',
+}
+
+
+def seed_progress(root: Path) -> None:
+    """Overwrite study/progress.json with fixed-date records (no dependence on today's date)."""
+    records = {'version': 1,
+     'topics': {'week01-ph': {'tier': 2,
+                              'points': 1,
+                              'taught': '2026-10-18 09:00',
+                              'last_quizzed': '2026-10-20 10:00',
+                              'attempts': [{'date': '2026-10-20 10:00',
+                                            'tier': 2,
+                                            'result': 'correct',
+                                            'concept': 'pH is the negative log of hydrogen ion '
+                                                       'concentration',
+                                            'source': 'quiz'}],
+                              'last_tier_change': {'date': '2026-10-19 10:00', 'from': 1, 'to': 2}},
+                'week01-water': {'taught': '2026-10-18 09:00',
+                                 'weak_concepts': [{'concept': 'Hydrogen bonding gives water a high '
+                                                               'heat capacity',
+                                                    'added': '2026-10-18 09:30',
+                                                    'source': 'teach'}]},
+                'week02-enzyme-kinetics': {'last_quizzed': '2026-10-21 11:00',
+                                           'consecutive_misses': 1,
+                                           'attempts': [{'date': '2026-10-21 11:00',
+                                                         'tier': 1,
+                                                         'result': 'incorrect',
+                                                         'concept': 'Km is the substrate concentration '
+                                                                    'at half Vmax',
+                                                         'source': 'quiz'}],
+                                           'weak_concepts': [{'concept': 'Km is the substrate '
+                                                                         'concentration at half Vmax',
+                                                              'added': '2026-10-21 11:00',
+                                                              'source': 'quiz'}]}}}
+    (root / "study" / "progress.json").write_text(json.dumps(records, indent=2), encoding="utf-8")
+
+
+class BackwardCompat(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp)
+        self.fresh = make_course(self.tmp / "fresh")
+        self.seeded = make_course(self.tmp / "seeded")
+        for root in (self.fresh, self.seeded):
+            run(root, "manifest", "--write")
+            run(root, "init-progress")
+        seed_progress(self.seeded)
+
+    def test_fresh_status_text_unchanged(self):
+        code, out, _ = run(self.fresh, "status")
+        self.assertEqual((code, out), (0, GOLDEN_FRESH["status"]))
+
+    def test_fresh_untaught_text_unchanged(self):
+        code, out, _ = run(self.fresh, "topics", "--untaught")
+        self.assertEqual((code, out), (0, GOLDEN_FRESH["topics --untaught"]))
+
+    def test_fresh_priority_text_unchanged(self):
+        code, out, _ = run(self.fresh, "priority")
+        self.assertEqual((code, out), (0, GOLDEN_FRESH["priority"]))
+
+    def test_seeded_status_text_unchanged(self):
+        code, out, _ = run(self.seeded, "status")
+        self.assertEqual((code, out), (0, GOLDEN_SEEDED["status"]))
+
+    def test_seeded_untaught_text_unchanged(self):
+        code, out, _ = run(self.seeded, "topics", "--untaught")
+        self.assertEqual((code, out), (0, GOLDEN_SEEDED["topics --untaught"]))
+
+    def test_seeded_priority_text_unchanged(self):
+        code, out, _ = run(self.seeded, "priority")
+        self.assertEqual((code, out), (0, GOLDEN_SEEDED["priority"]))
+
+    def test_validate_still_ok(self):
+        code, out, _ = run(self.fresh, "validate")
+        self.assertEqual((code, out), (0, "ok\n"))
+
+
 @unittest.skipUnless(os.environ.get("STUDY_TEST_PDF"), "set STUDY_TEST_PDF to a PDF path to test PDF extraction")
 class Pdf(unittest.TestCase):
     def test_pdf_pages(self):
