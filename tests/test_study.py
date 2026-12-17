@@ -701,6 +701,55 @@ class SupplementaryScope(unittest.TestCase):
         self.assertEqual(self.prio_ids("--all-mastered", "week02-allosteric-deep-dive"),
                          ["week02-allosteric-deep-dive"])
 
+    def untaught_lines(self, *args):
+        code, out, _ = run(self.root, "topics", "--untaught", *args)
+        self.assertEqual(code, 0)
+        return out.splitlines()
+
+    @staticmethod
+    def line_ids(lines):
+        return [l.split(" \u2014 ")[0] if l.strip() and not l.startswith("Supplementary") else l for l in lines]
+
+    def test_untaught_block_empty_scope(self):
+        # #3: untaught supplementary topics follow the core lines in an optional block
+        self.assertEqual(self.line_ids(self.untaught_lines()), [
+            "week01-ph", "week01-water", "week02-enzyme-kinetics", "",
+            "Supplementary (optional):", "week02-allosteric-deep-dive", "deep-dives-climbing-fiber-timing"])
+
+    def test_untaught_all_core_taught(self):
+        for tid in ("week01-ph", "week01-water", "week02-enzyme-kinetics"):
+            run(self.root, "mark-taught", "--topic", tid)
+        self.assertEqual(self.line_ids(self.untaught_lines()), [
+            "", "Supplementary (optional):", "week02-allosteric-deep-dive", "deep-dives-climbing-fiber-timing"])
+
+    def test_untaught_no_block_when_all_supplementary_taught(self):
+        # characterization: passes before Task 2 (guards against an empty block)
+        for tid in ("week02-allosteric-deep-dive", "deep-dives-climbing-fiber-timing"):
+            run(self.root, "mark-taught", "--topic", tid)
+        self.assertEqual(self.line_ids(self.untaught_lines()),
+                         ["week01-ph", "week01-water", "week02-enzyme-kinetics"])
+
+    def test_untaught_mixed_scope_hides_dropped(self):
+        # characterization: passes before Task 2 (Task 1 scope rule already hides dropped topics)
+        lines = self.untaught_lines("lectures/week02")
+        self.assertEqual(len(lines), 2)
+        self.assertIn("'lectures/week02' also matches 1 supplementary topic(s): "
+                      "week02-allosteric-deep-dive; name them to include", lines[0])
+        self.assertEqual(self.line_ids(lines[1:]), ["week02-enzyme-kinetics"])
+
+    def test_untaught_named_supplementary_only_in_block(self):
+        self.assertEqual(self.line_ids(self.untaught_lines("deep-dives")), [
+            "", "Supplementary (optional):", "deep-dives-climbing-fiber-timing"])
+
+    def test_untaught_json_matches_text(self):
+        code, out, _ = run(self.root, "topics", "--untaught", "--json")
+        self.assertEqual(code, 0)
+        data = json.loads(out)
+        self.assertEqual([t["id"] for t in data], [
+            "week01-ph", "week01-water", "week02-enzyme-kinetics",
+            "week02-allosteric-deep-dive", "deep-dives-climbing-fiber-timing"])
+        self.assertEqual([t["kind"] for t in data], ["core", "core", "core", "supplementary", "supplementary"])
+
 
 @unittest.skipUnless(os.environ.get("STUDY_TEST_PDF"), "set STUDY_TEST_PDF to a PDF path to test PDF extraction")
 class Pdf(unittest.TestCase):
