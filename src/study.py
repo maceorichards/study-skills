@@ -887,7 +887,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.untaught:
                 topics = [t for t in topics if not (course.progress["topics"].get(t.id) or {}).get("taught")]
             if args.json:
-                print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit,
+                print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit, "kind": t.kind,
                                    "sources": [s for s, _ in t.sources], "concepts": t.concepts,
                                    **(course.progress["topics"].get(t.id) or fresh_record())} for t in topics],
                                  indent=1, ensure_ascii=False))
@@ -906,7 +906,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.limit:
                 ranked = ranked[:args.limit]
             if args.json:
-                print(json.dumps([{"id": t.id, "title": t.title, "bucket": b, "bucket_name": BUCKET_NAMES[b],
+                print(json.dumps([{"id": t.id, "title": t.title, "kind": t.kind, "bucket": b, "bucket_name": BUCKET_NAMES[b],
                                    "reason": why, "sources": [s for s, _ in t.sources]} for t, b, why in ranked],
                                  indent=1, ensure_ascii=False))
             else:
