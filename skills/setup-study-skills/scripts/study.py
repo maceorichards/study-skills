@@ -555,9 +555,21 @@ def find_path(course: Course, token: str) -> str | None:
 def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[str]]:
     """Topics in scope (course order) and notes. Raises StudyError if a token matches nothing."""
     if not tokens:
-        return list(course.topics), []
+        return [t for t in course.topics if t.kind != "supplementary"], []
     chosen: set[str] = set()
     notes: list[str] = []
+
+    def split(tok: str, hits: list[Topic]) -> tuple[list[Topic], list[str]]:
+        """Core hits win; supplementary hits are kept only when no core topic matched.
+        Returns the kept topics and the also-matches note (if any)."""
+        core = [t for t in hits if t.kind != "supplementary"]
+        supp = [t for t in hits if t.kind == "supplementary"]
+        if not core:
+            return supp, []
+        if supp:
+            return core, [f"{tok!r} also matches {len(supp)} supplementary topic(s): "
+                          f"{', '.join(t.id for t in supp)}; name them to include"]
+        return core, []
     for tok in tokens:
         p = find_path(course, tok)
         if p is not None:
@@ -572,6 +584,8 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
             if unindexed:
                 notes.append(f"{len(unindexed)} file(s) under {p} aren't indexed: {', '.join(unindexed[:5])}"
                              f"{' …' if len(unindexed) > 5 else ''}; re-run setup-study-skills to add them")
+            hits, extra = split(tok, hits)
+            notes.extend(extra)
             chosen.update(t.id for t in hits)
             continue
         if tok in course.by_id:
@@ -581,10 +595,19 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
         hits = [t for t in course.topics if all(w in t.text() for w in words)]
         if not hits:
             raise StudyError(f"nothing matches {tok!r}: not a path, a topic ID, or a word in any topic title or concept")
+        hits, extra = split(tok, hits)
         if len(hits) > 1:
             notes.append(f"{tok!r} matched {len(hits)} topics: {', '.join(t.id for t in hits)}")
+        notes.extend(extra)
         chosen.update(t.id for t in hits)
     return [t for t in course.topics if t.id in chosen], notes
+
+
+def covered_supplementary(course: Course, tokens: list[str]) -> list[Topic]:
+    """Supplementary topics the scope covers (course order)."""
+    if not tokens:
+        return [t for t in course.topics if t.kind == "supplementary"]
+    return [t for t in resolve_scope(course, tokens)[0] if t.kind == "supplementary"]
 
 
 def bucket(rec: dict, all_mastered: bool = False, today: dt.date | None = None) -> tuple[int | None, str]:
@@ -884,21 +907,35 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "topics":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)
+            recs = course.progress["topics"]
+            supp = []
             if args.untaught:
-                topics = [t for t in topics if not (course.progress["topics"].get(t.id) or {}).get("taught")]
+                def is_untaught(t):
+                    return not (recs.get(t.id) or {}).get("taught")
+                topics = [t for t in topics if t.kind == "core" and is_untaught(t)]
+                supp = [t for t in covered_supplementary(course, args.scope) if is_untaught(t)]
+
+            def topic_line(t):
+                r = recs.get(t.id) or fresh_record()
+                srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
+                return (f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
+                        f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+
             if args.json:
                 print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit, "kind": t.kind,
                                    "sources": [s for s, _ in t.sources], "concepts": t.concepts,
-                                   **(course.progress["topics"].get(t.id) or fresh_record())} for t in topics],
+                                   **(recs.get(t.id) or fresh_record())} for t in topics + supp],
                                  indent=1, ensure_ascii=False))
             else:
                 for n in notes:
                     print(f"note: {n}")
                 for t in topics:
-                    r = course.progress["topics"].get(t.id) or fresh_record()
-                    srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
-                    print(f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
-                          f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+                    print(topic_line(t))
+                if supp:
+                    print("")
+                    print("Supplementary (optional):")
+                    for t in supp:
+                        print(topic_line(t))
         elif args.cmd == "priority":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)

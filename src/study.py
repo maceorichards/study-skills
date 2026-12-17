@@ -907,21 +907,35 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "topics":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)
+            recs = course.progress["topics"]
+            supp = []
             if args.untaught:
-                topics = [t for t in topics if not (course.progress["topics"].get(t.id) or {}).get("taught")]
+                def is_untaught(t):
+                    return not (recs.get(t.id) or {}).get("taught")
+                topics = [t for t in topics if t.kind == "core" and is_untaught(t)]
+                supp = [t for t in covered_supplementary(course, args.scope) if is_untaught(t)]
+
+            def topic_line(t):
+                r = recs.get(t.id) or fresh_record()
+                srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
+                return (f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
+                        f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+
             if args.json:
                 print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit, "kind": t.kind,
                                    "sources": [s for s, _ in t.sources], "concepts": t.concepts,
-                                   **(course.progress["topics"].get(t.id) or fresh_record())} for t in topics],
+                                   **(recs.get(t.id) or fresh_record())} for t in topics + supp],
                                  indent=1, ensure_ascii=False))
             else:
                 for n in notes:
                     print(f"note: {n}")
                 for t in topics:
-                    r = course.progress["topics"].get(t.id) or fresh_record()
-                    srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
-                    print(f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
-                          f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+                    print(topic_line(t))
+                if supp:
+                    print("")
+                    print("Supplementary (optional):")
+                    for t in supp:
+                        print(topic_line(t))
         elif args.cmd == "priority":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)
