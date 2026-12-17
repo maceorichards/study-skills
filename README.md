@@ -7,7 +7,7 @@ They use the open [Agent Skills](https://agentskills.io) format (a folder with a
 | Skill | What it does |
 |---|---|
 | `setup-study-skills` | Indexes the course's material into topics and creates `study/`. Re-run it when new material arrives. |
-| `teach-me` | Socratic tutoring, one concept at a time with a check question. With no arguments, it offers the next untaught topic. |
+| `teach-me` | Socratic tutoring, one concept at a time with a check question. With no arguments, it offers the next untaught core topic. |
 | `quiz-me` | One question at a time, focused on your weakest topics, at each topic's tier. Updates progress after every answer. |
 | `study-status` | Dashboard of tiers, recent results, weak concepts, and what to study next. |
 | `mock-exam` | N exam-style questions with no feedback until you submit, then grading and progress updates. |
@@ -26,6 +26,17 @@ Every topic starts at **T1 (easy: recall and recognition)** and moves up to **T2
 3. Topics in progress, lowest tier first.
 4. New topics.
 5. Mastered topics not reviewed in 14 days.
+
+## Core and supplementary topics
+
+Every topic has a kind: **core** (the default) or **supplementary**, for optional deep-dives. Supplementary topics stay out of your way until you name them:
+- `teach-me` with no arguments offers untaught core topics first. Once every core topic is taught, it lists the supplementary ones as optional.
+- `quiz-me` and `mock-exam` leave them out, even after you've been taught them.
+- `study-status` counts core topics only in its unit tables and summary, then shows supplementary topics in their own `Supplementary (M topic(s), optional)` table with their own taught and quizzed counts.
+
+To mark a whole folder supplementary, set its `Kind` to `supplementary` in the content-folders table of `study/config.md`; setup then tags new topics whose sources all come from such folders (a topic with any core source stays core). To mark a single topic, add `Kind: supplementary` after its `Sources:` line in `study/topics.md`. Setup never changes an existing `Kind:` line, and asks before retagging topics when you change a folder's kind.
+
+**Scope rule:** a topic ID always names its topic. A path or loose name brings in supplementary topics only when it matches no core topic, so `/quiz-me supplementary/` includes them. A token that matches both kinds, like `week03`, keeps only the core topics and prints a note, `'week03' also matches 1 supplementary topic(s): <id>; name them to include`.
 
 ## Requirements
 
@@ -78,14 +89,14 @@ Open your agent **in the course folder** and run setup first:
 | Codex | `$quiz-me week03`, or pick it from `/skills` |
 | Gemini CLI, OpenCode, Goose, Roo, Windsurf, others | Ask in plain words, e.g. "quiz me on week 3" or "set up study skills for this course" |
 
-Scope arguments can be paths (`lectures/week03`), topic IDs (`week03-enzyme-kinetics`), or loose names (`"enzyme kinetics"`). Run `/study-status` any time to see where you stand.
+Scope arguments can be paths (`lectures/week03`), topic IDs (`week03-enzyme-kinetics`), or loose names (`"enzyme kinetics"`). No scope means every core topic; supplementary topics come in only when named (see the scope rule above). Run `/study-status` any time to see where you stand.
 
 ## What's in `study/`
 
 | File | Contents |
 |---|---|
-| `config.md` | Content folders and their roles, plus your preferences: question formats, math and citation style, and anything to test or avoid. Edit it freely; every skill applies every bullet. |
-| `topics.md` | The topic map: IDs, titles, sources and concepts, plus a manifest of indexed files. Safe to edit by hand, but don't rename IDs that already have progress. |
+| `config.md` | Content folders with their roles and optional `Kind` (`core` or `supplementary`), plus your preferences: question formats, math and citation style, and anything to test or avoid. Edit it freely; every skill applies every bullet. |
+| `topics.md` | The topic map: IDs, titles, sources, concepts and an optional `Kind: supplementary` line, plus a manifest of indexed files. Safe to edit by hand, but don't rename IDs that already have progress. |
 | `progress.json` | Per-topic tier, points, attempts and weak concepts, one topic per line. Written by `scripts/study.py`. |
 | `log.md` | Every setup, teaching, quiz and exam session. |
 | `exams/` | Saved mock exams with answer keys and your graded answers. |

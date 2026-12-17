@@ -29,7 +29,8 @@ This skill ships `scripts/study.py` (Python 3.9+, standard library only) in its 
 
 Split the arguments into tokens on whitespace, keeping quoted strings together.
 - `--tier N` (or `--tier=N`), where N is `1|2|3` or `easy|medium|hard`, sets the **forced tier**: every question is written at that tier. Topic choice still follows priority.
-- Every other token is scope: a path (topics drawn from files under it), a topic ID, or a loose name matched against topic titles and concepts. No scope means the whole course.
+- Every other token is scope: a path (topics drawn from files under it), a topic ID, or a loose name matched against topic titles and concepts. No scope means the whole course's core topics.
+- Supplementary topics (optional deep-dives) are left out, even when taught, unless the scope names them: by topic ID, or by a path or name that matches no core topic. A token that matches both kinds keeps only its core topics, and a note lists the supplementary ones it left out.
 
 ## 3. Pick the working set
 

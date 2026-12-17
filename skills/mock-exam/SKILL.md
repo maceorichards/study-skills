@@ -27,11 +27,11 @@ This skill ships `scripts/study.py` (Python 3.9+, standard library only) in its 
 
 ## 2. Parse the arguments
 
-Split the arguments into tokens on whitespace, keeping quoted strings together. If the first token is a positive integer, it is N, the number of questions; otherwise N = 10. Every other token is scope: a path, a topic ID, or a loose name. No scope means the whole course.
+Split the arguments into tokens on whitespace, keeping quoted strings together. If the first token is a positive integer, it is N, the number of questions; otherwise N = 10. Every other token is scope: a path, a topic ID, or a loose name. No scope means the whole course's core topics. Supplementary topics (optional deep-dives) go on the exam only when the scope names them: by topic ID, or by a path or name that matches no core topic. A token that matches both kinds keeps only its core topics, and a note lists the supplementary ones it left out.
 
 ## 3. Choose topics and tiers
 
-1. Run `study.py priority <scope tokens...> --all-mastered`. It ranks every in-scope topic by need, with mastered topics last.
+1. Run `study.py priority <scope tokens...> --all-mastered`. It ranks every in-scope topic by need, with mastered topics last. Show any `note:` lines it prints.
 2. Spread N questions across the ranked topics: give each topic one question in rank order, and wrap around for a second pass only if N exceeds the number of topics. At most 2 questions per topic, unless the scope has fewer than N/2 topics.
 3. Each question's tier is the topic's tier plus one, kept between T2 and T3. So a T1 topic gets a T2 question, and T2, T3 and mastered topics get T3. (`study.py topics <ID>` shows a topic's tier.)
 4. Where a T3 question can naturally join two in-scope topics, do so, and count it toward the first.

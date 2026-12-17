@@ -33,7 +33,10 @@ Tracked mode:
 - With arguments, run `study.py topics <tokens...>`. Each token can be a path (it selects the topics drawn from files under it), a topic ID, or a loose name matched against topic titles and concepts. The command prints the matching topics in course order, plus `note:` lines.
   - If a note says a name matched several topics and the user clearly meant one, ask which. Stop and wait.
   - If a note says files under a path aren't indexed, teach those files straight from the file as well, and suggest re-running setup-study-skills.
-- With no arguments, run `study.py topics --untaught` and offer the first 5 as `<ID> — <title>`. Ask whether to start with the first or pick another. Stop and wait. If every topic is taught, offer the topics with the most weak concepts instead (see `study.py status`).
+  - Supplementary topics (optional deep-dives) come in only when named: a topic ID always brings in its topic, and a path or name brings in supplementary topics only when it matches no core topic. So a supplementary topic can be taught any time by naming it. If a note says `'<token>' also matches N supplementary topic(s): <ids>; name them to include`, pass it on; the user can name those IDs to be taught them.
+- With no arguments, run `study.py topics --untaught`. It lists untaught core topics, then, after a `Supplementary (optional):` line, any untaught supplementary topics. Offer the first 5 core topics as `<ID> — <title>`. Ask whether to start with the first or pick another. Stop and wait.
+  - If no core topic is untaught, say "Every core topic is taught" and list the topics under `Supplementary (optional):` as optional, then stop and wait.
+  - If nothing is untaught, offer the core topics with the most weak concepts instead (see `study.py status`).
 
 Untracked mode: each token must be an existing file or folder (a folder means every file in it, recursively, skipping hidden files). If one doesn't exist, say which and stop.
 
