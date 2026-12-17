@@ -555,9 +555,21 @@ def find_path(course: Course, token: str) -> str | None:
 def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[str]]:
     """Topics in scope (course order) and notes. Raises StudyError if a token matches nothing."""
     if not tokens:
-        return list(course.topics), []
+        return [t for t in course.topics if t.kind != "supplementary"], []
     chosen: set[str] = set()
     notes: list[str] = []
+
+    def split(tok: str, hits: list[Topic]) -> tuple[list[Topic], list[str]]:
+        """Core hits win; supplementary hits are kept only when no core topic matched.
+        Returns the kept topics and the also-matches note (if any)."""
+        core = [t for t in hits if t.kind != "supplementary"]
+        supp = [t for t in hits if t.kind == "supplementary"]
+        if not core:
+            return supp, []
+        if supp:
+            return core, [f"{tok!r} also matches {len(supp)} supplementary topic(s): "
+                          f"{', '.join(t.id for t in supp)}; name them to include"]
+        return core, []
     for tok in tokens:
         p = find_path(course, tok)
         if p is not None:
@@ -572,6 +584,8 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
             if unindexed:
                 notes.append(f"{len(unindexed)} file(s) under {p} aren't indexed: {', '.join(unindexed[:5])}"
                              f"{' …' if len(unindexed) > 5 else ''}; re-run setup-study-skills to add them")
+            hits, extra = split(tok, hits)
+            notes.extend(extra)
             chosen.update(t.id for t in hits)
             continue
         if tok in course.by_id:
@@ -581,14 +595,19 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
         hits = [t for t in course.topics if all(w in t.text() for w in words)]
         if not hits:
             raise StudyError(f"nothing matches {tok!r}: not a path, a topic ID, or a word in any topic title or concept")
+        hits, extra = split(tok, hits)
         if len(hits) > 1:
             notes.append(f"{tok!r} matched {len(hits)} topics: {', '.join(t.id for t in hits)}")
+        notes.extend(extra)
         chosen.update(t.id for t in hits)
     return [t for t in course.topics if t.id in chosen], notes
 
 
 def covered_supplementary(course: Course, tokens: list[str]) -> list[Topic]:
-    raise NotImplementedError
+    """Supplementary topics the scope covers (course order)."""
+    if not tokens:
+        return [t for t in course.topics if t.kind == "supplementary"]
+    return [t for t in resolve_scope(course, tokens)[0] if t.kind == "supplementary"]
 
 
 def bucket(rec: dict, all_mastered: bool = False, today: dt.date | None = None) -> tuple[int | None, str]:
