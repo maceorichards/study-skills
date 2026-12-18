@@ -40,6 +40,7 @@ STUDY_DIR = "study"
 READABLE = {".md", ".txt", ".tex", ".py", ".m", ".r", ".jl", ".ipynb", ".pdf", ".docx", ".pptx"}
 SKIP_DIRS = {"build", "node_modules", "__pycache__", "venv", "env", "site-packages",
              "figures", "scans", "img", "images"}
+KINDS = ("core", "supplementary")
 TIER_NAMES = {"1": 1, "2": 2, "3": 3, "easy": 1, "medium": 2, "hard": 3}
 RESULTS = ("correct", "partial", "incorrect")
 MAX_ATTEMPTS = 20
@@ -281,6 +282,8 @@ class Topic:
         self.order = order
         self.sources: list[tuple[str, str]] = []
         self.concepts: list[str] = []
+        self.kind = "core"
+        self.kind_raw: str | None = None
 
     def text(self) -> str:
         return " ".join([self.id, self.title, *self.concepts]).lower()
@@ -366,6 +369,13 @@ def parse_topics(text: str) -> tuple[list[Topic], dict[str, tuple[str, str]]]:
             topics[-1].sources = parse_sources(m.group(1))
             in_concepts = False
             continue
+        m = re.match(r"^Kind:\s*(.*?)\s*$", line)
+        if m:
+            topics[-1].kind_raw = m.group(1)
+            low = m.group(1).lower()
+            topics[-1].kind = low if low in KINDS else "core"
+            in_concepts = False
+            continue
         if re.match(r"^Concepts:\s*$", line):
             in_concepts = True
             continue
@@ -386,7 +396,10 @@ def parse_config(text: str) -> list[dict]:
             continue
         units = [] if len(row) < 3 or row[2] in ("", "—", "-") else [u.strip() for u in row[2].split(",") if u.strip()]
         folder = re.sub(r"\s+\([^)]*\)\s*$", "", row[0]).strip().strip("`")  # drop notes like "(this file only)"
-        folders.append({"folder": norm_path(folder), "role": row[1].strip().lower(), "units": units})
+        kind = row[3].strip().lower() if len(row) > 3 else ""
+        if kind in ("", "—", "-"):
+            kind = "core"
+        folders.append({"folder": norm_path(folder), "role": row[1].strip().lower(), "units": units, "kind": kind})
     return folders
 
 
@@ -542,9 +555,21 @@ def find_path(course: Course, token: str) -> str | None:
 def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[str]]:
     """Topics in scope (course order) and notes. Raises StudyError if a token matches nothing."""
     if not tokens:
-        return list(course.topics), []
+        return [t for t in course.topics if t.kind != "supplementary"], []
     chosen: set[str] = set()
     notes: list[str] = []
+
+    def split(tok: str, hits: list[Topic]) -> tuple[list[Topic], list[str]]:
+        """Core hits win; supplementary hits are kept only when no core topic matched.
+        Returns the kept topics and the also-matches note (if any)."""
+        core = [t for t in hits if t.kind != "supplementary"]
+        supp = [t for t in hits if t.kind == "supplementary"]
+        if not core:
+            return supp, []
+        if supp:
+            return core, [f"{tok!r} also matches {len(supp)} supplementary topic(s): "
+                          f"{', '.join(t.id for t in supp)}; name them to include"]
+        return core, []
     for tok in tokens:
         p = find_path(course, tok)
         if p is not None:
@@ -559,6 +584,8 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
             if unindexed:
                 notes.append(f"{len(unindexed)} file(s) under {p} aren't indexed: {', '.join(unindexed[:5])}"
                              f"{' …' if len(unindexed) > 5 else ''}; re-run setup-study-skills to add them")
+            hits, extra = split(tok, hits)
+            notes.extend(extra)
             chosen.update(t.id for t in hits)
             continue
         if tok in course.by_id:
@@ -568,10 +595,19 @@ def resolve_scope(course: Course, tokens: list[str]) -> tuple[list[Topic], list[
         hits = [t for t in course.topics if all(w in t.text() for w in words)]
         if not hits:
             raise StudyError(f"nothing matches {tok!r}: not a path, a topic ID, or a word in any topic title or concept")
+        hits, extra = split(tok, hits)
         if len(hits) > 1:
             notes.append(f"{tok!r} matched {len(hits)} topics: {', '.join(t.id for t in hits)}")
+        notes.extend(extra)
         chosen.update(t.id for t in hits)
     return [t for t in course.topics if t.id in chosen], notes
+
+
+def covered_supplementary(course: Course, tokens: list[str]) -> list[Topic]:
+    """Supplementary topics the scope covers (course order)."""
+    if not tokens:
+        return [t for t in course.topics if t.kind == "supplementary"]
+    return [t for t in resolve_scope(course, tokens)[0] if t.kind == "supplementary"]
 
 
 def bucket(rec: dict, all_mastered: bool = False, today: dt.date | None = None) -> tuple[int | None, str]:
@@ -672,31 +708,42 @@ def diff_manifest(course: Course) -> dict[str, list[str]]:
 
 # ---------------------------------------------------------------- status
 
-def status_text(course: Course, topics: list[Topic], today: dt.date | None = None) -> str:
+def status_text(course: Course, topics: list[Topic], today: dt.date | None = None,
+                supplementary: list[Topic] | None = None) -> str:
+    """Dashboard. `topics` is the selected scope; core ones get the unit tables and
+    counts, `supplementary` (covered supplementary topics, #1/#4) get their own section."""
     recs = course.progress["topics"]
+    supp = supplementary or []
+    selected = topics
+    topics = [t for t in selected if t.kind != "supplementary"]
     out = []
     lqs = [r["last_quizzed"] for r in recs.values() if r.get("last_quizzed")]
-    out.append(f"{course.root.resolve().name}: {len(topics)} topic(s) in scope · last quiz {max(lqs)[:10] if lqs else 'never'}")
-    idw = max([len(t.id) for t in topics] + [2])
+    extra = f" + {len(supp)} supplementary" if supp else ""
+    out.append(f"{course.root.resolve().name}: {len(topics)} topic(s) in scope{extra} · last quiz {max(lqs)[:10] if lqs else 'never'}")
+    idw = max([len(t.id) for t in topics + supp] + [2])
+    header = f"  {'ID':<{idw}}  Tier  Pts  Taught      Quizzed     Recent  Weak concepts"
+
+    def row(t: Topic) -> str:
+        r = recs.get(t.id) or fresh_record()
+        quizzed = bool(r["last_quizzed"])
+        tier = tier_label(r["tier"]) if quizzed or r["tier"] != 1 else "new"
+        pts = str(r["points"]) if quizzed else "—"
+        sym = {"correct": "✓", "partial": "~", "incorrect": "✗"}
+        recent = "".join(sym[a["result"]] + ("*" if a.get("forced") else "") for a in r["attempts"][-4:]) or "—"
+        weak = ", ".join(w["concept"] for w in r["weak_concepts"]) or "—"
+        if len(weak) > 50:
+            weak = weak[:49] + "…"
+        return (f"  {t.id:<{idw}}  {tier:<4}  {pts:<3}  {(r['taught'] or '—')[:10]:<10}  "
+                f"{(r['last_quizzed'] or '—')[:10]:<10}  {recent:<6}  {weak}")
+
     units: dict[str, list[Topic]] = {}
     for t in topics:
         units.setdefault(t.unit, []).append(t)
     for unit, ts in units.items():
         out.append("")
         out.append(f"{unit} ({len(ts)} topic{'s' if len(ts) != 1 else ''})")
-        out.append(f"  {'ID':<{idw}}  Tier  Pts  Taught      Quizzed     Recent  Weak concepts")
-        for t in ts:
-            r = recs.get(t.id) or fresh_record()
-            quizzed = bool(r["last_quizzed"])
-            tier = tier_label(r["tier"]) if quizzed or r["tier"] != 1 else "new"
-            pts = str(r["points"]) if quizzed else "—"
-            sym = {"correct": "✓", "partial": "~", "incorrect": "✗"}
-            recent = "".join(sym[a["result"]] + ("*" if a.get("forced") else "") for a in r["attempts"][-4:]) or "—"
-            weak = ", ".join(w["concept"] for w in r["weak_concepts"]) or "—"
-            if len(weak) > 50:
-                weak = weak[:49] + "…"
-            out.append(f"  {t.id:<{idw}}  {tier:<4}  {pts:<3}  {(r['taught'] or '—')[:10]:<10}  "
-                       f"{(r['last_quizzed'] or '—')[:10]:<10}  {recent:<6}  {weak}")
+        out.append(header)
+        out += [row(t) for t in ts]
     counts = {"new": 0, "T1": 0, "T2": 0, "T3": 0, "M": 0}
     taught = weak_total = 0
     for t in topics:
@@ -707,14 +754,27 @@ def status_text(course: Course, topics: list[Topic], today: dt.date | None = Non
     out.append("")
     out.append(f"Tiers: new {counts['new']} · T1 {counts['T1']} · T2 {counts['T2']} · T3 {counts['T3']} · "
                f"mastered {counts['M']}   Taught {taught}/{len(topics)}   Weak concepts {weak_total}")
+    if supp:
+        out.append("")
+        out.append(f"Supplementary ({len(supp)} topic(s), optional)")
+        out.append(header)
+        out += [row(t) for t in supp]
+        st = sum(bool((recs.get(t.id) or {}).get("taught")) for t in supp)
+        sq = sum(bool((recs.get(t.id) or {}).get("last_quizzed")) for t in supp)
+        out.append(f"Supplementary: taught {st}/{len(supp)} · quizzed {sq}/{len(supp)}")
     out.append("")
     out.append("Next up for quiz-me:")
-    ranked = rank(course, topics, today=today)[:4]
+    ranked = rank(course, selected, today=today)[:4]
     out += [f"  {t.id} — {why}" for t, _, why in ranked] or ["  nothing due (everything in scope is mastered and fresh)"]
     untaught = [t for t in topics if not (recs.get(t.id) or {}).get("taught")][:3]
     if untaught:
         out.append("Next up for teach-me:")
         out += [f"  {t.id} — {t.title}" for t in untaught]
+    else:
+        untaught_supp = [t for t in supp if not (recs.get(t.id) or {}).get("taught")][:3]
+        if untaught_supp:
+            out.append("Next up for teach-me:")
+            out += [f"  {t.id} — {t.title} (optional)" for t in untaught_supp]
     try:
         d = diff_manifest(course)
     except StudyError:
@@ -746,6 +806,8 @@ def validate(course: Course) -> list[str]:
         for s, _ in t.sources:
             if not (course.root / s).exists():
                 problems.append(f"{t.id}: source file not found: {s}")
+        if t.kind_raw is not None and t.kind_raw.lower() not in KINDS:
+            problems.append(f"{t.id}: unknown Kind {t.kind_raw!r} (use core or supplementary)")
     if not course.topics:
         problems.append("study/topics.md has no topics")
     missing = [t.id for t in course.topics if t.id not in course.progress["topics"]]
@@ -754,6 +816,10 @@ def validate(course: Course) -> list[str]:
     for f in course.folders:
         if f["role"] not in ("material", "style-reference", "both"):
             problems.append(f"config: folder {f['folder']} has unknown role {f['role']!r}")
+        if f["kind"] not in KINDS:
+            problems.append(f"config: folder {f['folder']} has unknown kind {f['kind']!r}")
+        if f["role"] == "style-reference" and f["kind"] == "supplementary":
+            problems.append(f"config: folder {f['folder']} is a style-reference and can't be supplementary")
         if not (course.root / f["folder"]).exists():
             problems.append(f"config: folder {f['folder']} not found")
     return problems
@@ -865,21 +931,35 @@ def main(argv: list[str] | None = None) -> int:
         elif args.cmd == "topics":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)
+            recs = course.progress["topics"]
+            supp = []
             if args.untaught:
-                topics = [t for t in topics if not (course.progress["topics"].get(t.id) or {}).get("taught")]
+                def is_untaught(t):
+                    return not (recs.get(t.id) or {}).get("taught")
+                topics = [t for t in topics if t.kind == "core" and is_untaught(t)]
+                supp = [t for t in covered_supplementary(course, args.scope) if is_untaught(t)]
+
+            def topic_line(t):
+                r = recs.get(t.id) or fresh_record()
+                srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
+                return (f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
+                        f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+
             if args.json:
-                print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit,
+                print(json.dumps([{"id": t.id, "title": t.title, "unit": t.unit, "kind": t.kind,
                                    "sources": [s for s, _ in t.sources], "concepts": t.concepts,
-                                   **(course.progress["topics"].get(t.id) or fresh_record())} for t in topics],
+                                   **(recs.get(t.id) or fresh_record())} for t in topics + supp],
                                  indent=1, ensure_ascii=False))
             else:
                 for n in notes:
                     print(f"note: {n}")
                 for t in topics:
-                    r = course.progress["topics"].get(t.id) or fresh_record()
-                    srcs = "; ".join(f"{s} {loc}".strip() for s, loc in t.sources)
-                    print(f"{t.id} — {t.title} [{t.unit}] {tier_label(r['tier'])}"
-                          f"{', taught ' + r['taught'][:10] if r['taught'] else ', untaught'} · {srcs}")
+                    print(topic_line(t))
+                if supp:
+                    print("")
+                    print("Supplementary (optional):")
+                    for t in supp:
+                        print(topic_line(t))
         elif args.cmd == "priority":
             course = Course(root)
             topics, notes = resolve_scope(course, args.scope)
@@ -887,7 +967,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.limit:
                 ranked = ranked[:args.limit]
             if args.json:
-                print(json.dumps([{"id": t.id, "title": t.title, "bucket": b, "bucket_name": BUCKET_NAMES[b],
+                print(json.dumps([{"id": t.id, "title": t.title, "kind": t.kind, "bucket": b, "bucket_name": BUCKET_NAMES[b],
                                    "reason": why, "sources": [s for s, _ in t.sources]} for t, b, why in ranked],
                                  indent=1, ensure_ascii=False))
             else:
@@ -917,7 +997,7 @@ def main(argv: list[str] | None = None) -> int:
             topics, notes = resolve_scope(course, args.scope)
             for n in notes:
                 print(f"note: {n}")
-            print(status_text(course, topics))
+            print(status_text(course, topics, supplementary=covered_supplementary(course, args.scope)))
         elif args.cmd == "validate":
             problems = validate(Course(root))
             for pr in problems:

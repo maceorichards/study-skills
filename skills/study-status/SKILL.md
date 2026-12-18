@@ -21,10 +21,12 @@ This skill ships `scripts/study.py` (Python 3.9+, standard library only) in its 
 ## Steps
 
 1. If `study/config.md` doesn't exist, say the course isn't set up, suggest setup-study-skills, and stop.
-2. Run `study.py status <scope tokens...>`. Split the scope on whitespace, keeping quoted strings together. Each token can be a path, a topic ID, or a loose name. If it prints `error: ...`, show the message and stop.
+2. Run `study.py status <scope tokens...>`. Split the scope on whitespace, keeping quoted strings together. Each token can be a path, a topic ID, or a loose name. Supplementary topics (optional deep-dives) get their own section: all of them with no scope, otherwise only those a token names (by ID, or by a path or name that matches no core topic). If it prints `error: ...`, show the message and stop.
 3. Show the output as is, in a code block so the columns line up. It contains:
-   - a table per unit: topic ID, tier (`new`, `T1`–`T3`, `M` for mastered), points toward the next tier, dates taught and last quizzed, the last 4 results (`✓` correct, `~` partial, `✗` incorrect, `*` asked at a forced tier), and weak concepts;
-   - a summary line;
-   - "Next up" for quiz-me and teach-me;
+   - a header with the course, the number of core topics in scope plus `+ M supplementary` when there are any, and the last quiz date;
+   - a table per unit of core topics: topic ID, tier (`new`, `T1`–`T3`, `M` for mastered), points toward the next tier, dates taught and last quizzed, the last 4 results (`✓` correct, `~` partial, `✗` incorrect, `*` asked at a forced tier), and weak concepts;
+   - a summary line of tiers, taught count and weak concepts, for core topics only;
+   - when supplementary topics are in scope, a `Supplementary (M topic(s), optional)` table with the same columns, listing each one taught or not, then `Supplementary: taught a/M · quizzed b/M`;
+   - "Next up" for quiz-me (what quiz-me would pick for the same scope) and teach-me (untaught core topics, or once every core topic is taught, untaught supplementary topics marked optional);
    - any course files not yet indexed.
 4. Below it, add at most two sentences: the most useful next step (e.g. "Run quiz-me; week03-inhibition has two recent misses"), and whether to re-run setup-study-skills if unindexed files were listed.
